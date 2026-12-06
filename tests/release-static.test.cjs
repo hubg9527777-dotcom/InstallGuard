@@ -1,0 +1,112 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.join(__dirname,'..'); const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const ui=read('src/Unified.cs'), release=read('Build-Release.ps1'), ci=read('.github/workflows/windows-build.yml');
+assert(!ui.includes('管理员：停止保护并清理…'));
+assert(!ui.includes("trayAdmin"));
+const trayBlock=ui.slice(ui.indexOf("trayMenu=new ContextMenuStrip()"),ui.indexOf("protectedIcon=LoadShield",ui.indexOf("trayMenu=new ContextMenuStrip()")));
+assert(!/管理员|停止保护|清理|adminMenu|Finish\(/.test(trayBlock));
+assert(ui.includes("AdminClickCount=7") && ui.includes("AdminClickWindowMs=5000"));
+assert(ui.includes('if(!AuthorizeManualRecovery(this))return;'));
+assert(ui.includes('adminStop=new ToolStripMenuItem("停止保护并清理"'));
+assert(ui.includes('off.Visible=showCleanup'));
+assert(ui.includes('catch(System.TimeoutException ex)'));
+assert(ui.includes('DtdProcessing=System.Xml.DtdProcessing.Prohibit'));
+assert(!ui.includes('XDocument.Parse('));
+assert(read('src/Maintenance.cs').includes('DtdProcessing=System.Xml.DtdProcessing.Prohibit'));
+assert(ci.includes('contents: read') && ci.includes('persist-credentials: false'));
+assert(!ci.includes('pull_request_target') && !ci.includes('contents: write'));
+assert(ci.includes('call Build-All.bat') && ci.includes('Build-Release.ps1'));
+for(const m of ci.matchAll(/uses:\s+[^@\s]+@([^\s]+)/g)) assert(/^[a-f0-9]{40}$/.test(m[1]));
+for(const file of ['Start-InstallGuard.exe','Console-Text.ps1','Start-Protected.ps1']) assert(release.includes("'"+file+"'"));
+assert(release.includes("@('manifest.json','popup.html','popup.js')"));
+const launcher=read('src/StartUi.cs'), boot=read('Start-Protected.ps1');
+assert(ui.includes('sealed class WindowGlyphButton:Button') && ui.includes('e.Graphics.DrawLine(pen') && !ui.includes('ChromeButton("×"'));
+assert(launcher.includes('CreateNoWindow = true') && launcher.includes('"/d /c Run-InstallGuard.bat"'));
+assert(launcher.includes('ChineseDialog.Show') && launcher.includes('p.ExitCode == 0'));
+assert(boot.includes("'StartUi.cs'") && boot.includes('$buildInfo.CreateNoWindow = $true'));
+assert(read('Build-All.bat').includes('/target:winexe /platform:x64 /win32manifest:src\\admin.manifest') && read('Build-All.bat').includes('bin\\Start-InstallGuard.exe'));
+for(const file of ['Run-InstallGuard.bat','Repair-Existing.bat']) for(const line of read(file).split(/\r?\n/)) if(line.includes('pause >nul'))assert(line.includes('if not defined IG_GUI_LAUNCH'),file);
+assert(!/SECURITY-|GitHub-发布说明|本轮|方案二-改造说明/.test(release));
+assert(release.includes("WriteAllText(($zip+'.sha256')") && release.includes('+"`n"'));
+console.log('PASS: release wiring, explicit administrator recovery, fixed action SHAs and read-only CI (static only)');
+
+const policy=read('src/Policy.cs'), pipe=read('src/PipeServer.cs');
+assert(policy.includes('RefreshPolicyEx(true,1u)') && policy.includes('attempt<3') && policy.includes('browser consumption NOT verified'));
+assert(policy.includes('plan.Add(D(p,"BlockExternalExtensions",1))'));
+assert(ui.includes('保护已开启') && !ui.includes('浏览器生效待确认') && !ui.includes('browserPending'));
+assert(!policy.includes('plan.Add(D(p,"ExtensionDeveloperModeSettings",1))'));
+assert(ui.includes('wasAuthorized&&r=="OK|LOCKED"') && ui.includes('RefreshMaintenance(false)'));
+assert(ui.includes('ConfirmInitialExtensions(existing)') && ui.includes('ReviewNewExtensions()'));
+assert(ui.includes('proc.StandardInput.WriteLine(approvedIds)'));
+assert(read('src/Commands.cs').includes('AllowedExtensions.Replace(approvedIds)'));
+assert(pipe.includes('AuthManager.CheckMaintenanceAuthorization(req.Code,out msg)') && pipe.includes('AllowedExtensions.Replace(before)'));
+assert(!read('src/Maintenance.cs').includes('AllowedExtensions.Add') && !read('src/Service.cs').includes('AllowedExtensions.Add'));
+assert(pipe.includes('if(Maintenance.Pending)Maintenance.End();else StoreEntry.Apply(false);\n                            StoreEntry.Verify(false);PolicyEngine.VerifyBrowserProtection(st);'));
+assert(read('src/SelfTest.cs').includes('Refresh retries bounded'));
+console.log('PASS: browser refresh and honest state wiring (static only)');
+
+const dialog=read('src/ChineseDialog.cs');
+assert(dialog.includes('GetTokenInformation(current.Token,19') && dialog.includes('limited.Impersonate()') && dialog.includes('FileMode.CreateNew'));
+assert(dialog.includes('limited.User.Equals(current.User)') && dialog.includes('Admin(limited)'));
+assert(ui.includes('report-directory.txt') && ui.includes('ErrorReport.Save(reportDirectory') && !ui.includes('DesktopDirectory'));
+assert(!read('src/ClientProgram.cs').includes('DesktopDirectory'));
+assert(boot.includes('bootstrap-owner.txt') && boot.includes('bootstrap.lock') && boot.includes('[IO.FileShare]::None') && boot.includes('$lease.Dispose()'));
+assert(ui.includes('CleanupAbandonedBootstraps();') && ui.includes('BOOTSTRAP_UNKNOWN_FILES') && ui.includes('FileShare.None'));
+assert(ui.includes('throw new IOException("MSI 安装保护开启失败'));
+assert(!/Check-Console|Check-Store|Store-Policy-Preview|DemoExtension/.test(release));
+assert(read('.gitignore').includes('InstallGuard-错误报告-*.txt'));
+console.log('PASS: release-only archive, least-privilege error report and abandoned workspace wiring (static only)');
+
+// Release-security regressions (source checks, not a Windows execution test).
+const maintenance=read('src/Maintenance.cs'), common=read('src/Common.cs'), update=read('src/UpdateCheck.cs');
+assert(maintenance.includes('TryRootTaskAbsent(TaskName,out absent,out error)') && maintenance.includes('无法确认维护恢复任务状态'));
+assert(common.includes('File.GetAttributes(f)&FileAttributes.ReparsePoint') && common.includes('File.GetAttributes(old)&FileAttributes.ReparsePoint') && common.includes('msg.Length>8192'));
+assert(update.includes('MaxItemsInObjectGraph=1024') && update.includes('if(clock.ElapsedMilliseconds>15000)'));
+assert(ci.includes('$expected -cnotcontains $name') && ci.includes('-not $seen.Add($name)') && ci.includes('-not $seen.Contains($name)'));
+const allowlist=ci.slice(ci.indexOf('$expected = @('),ci.indexOf('$seen ='));
+const entries=[...allowlist.matchAll(/'([^']+)'/g)].map(m=>m[1]);
+assert.equal(new Set(entries.map(x=>x.toLowerCase())).size,entries.length);
+for(const name of fs.readdirSync(path.join(root,'src'))) assert(entries.includes('src/'+name),name);
+assert(entries.includes('Start-InstallGuard.exe') && entries.includes('README-CN.txt') && !entries.some(x=>/SECURITY-|Check-Console|Check-Store|DemoExtension/.test(x)));
+console.log('PASS: conservative task inventory, audit log guards, update quota and exact release archive list (static only)');
+
+// Store entry policy: conservative edition gating, ownership and lease wiring.
+assert(policy.includes('IncludeStoreEntry(st.BlockStore,maintenance)') && policy.includes('plan.Add(D(StoreRoot,StoreValue,1))'));
+assert(policy.includes('"RemoveWindowsStore"') && policy.includes('!OwnedPolicy.Owns(StoreRoot,StoreValue)'));
+assert(read('src/Commands.cs').includes('st.BlockStore=false;'));
+assert(policy.includes('"Enterprise","EnterpriseN","EnterpriseS","EnterpriseSN","Education","EducationN"'));
+assert(!policy.includes('plan.Add(D(StoreRoot,"AutoDownload"'));
+assert(!ui.includes('StoreCoverageText()') && !ui.includes('微软商城入口未纳入保护') && !ui.includes('商城入口如受管控'));
+assert(ui.includes('保护已开启\\n安装 EXE、MSI 软件或浏览器扩展，请先授权。'));
+assert(read('README.md').includes('AppLocker') && read('README-CN.txt').includes('AppLocker'));
+assert(common.includes('Replace(list);') && pipe.includes('if(after.Count>4096)'));
+assert(read('src/ClientProgram.cs').includes('安装扩展需要授权'));
+assert(read('src/SelfTest.cs').includes('Store Pro unsupported'));
+// Store rule must be exact and its open variant remove only that rule.
+assert(common.includes('internal const string Package="Microsoft.WindowsStore"'));
+assert(common.includes('new XAttribute("ProductName",Package)') && common.includes('new XAttribute("PublisherName",Publisher)'));
+assert(common.includes('new XAttribute("Action","Deny")') && common.includes('rule.Remove();return x;'));
+assert(common.includes('if(!Owned(pair,locked,open))throw') && common.includes('if(!IsOpenVariant(open,locked))throw'));
+assert(ui.includes('appx.Add(StoreEntry.DenyRule())') && ui.includes('StoreEntry.WithoutDeny(lockedPolicy).Save(StoreEntry.OpenFile)'));
+assert(ui.includes('StoreEntry.IsOpenVariant(x,ours)') && ui.includes('"store-open.xml"'));
+assert(ui.includes('using(var gate=OperationGate.Enter()){if(File.Exists(ResidentMarker))File.Delete(ResidentMarker);try{policyOk=RestoreExe();}'));
+assert(maintenance.indexOf('Arm(token,end)')<maintenance.indexOf('StoreEntry.Apply(true)'));
+assert(maintenance.includes('try{StoreEntry.Apply(false);}') && maintenance.indexOf('if(storeError!=null||browserError!=null)throw')<maintenance.indexOf('if(ExistsTask()){',maintenance.indexOf('public static void End()')));
+assert(pipe.includes('if(state=="OK|LOCKED"){StoreEntry.Verify(false);'));
+assert(ui.includes('EventID=8022') && ui.includes('rule!=new Guid(StoreEntry.RuleId)') && ui.includes('EventUser(x)!=userSid'));
+assert(ui.includes('await StartMaintenance(true)') && ui.includes('ProcessStartInfo("ms-windows-store:")'));
+assert(read('build-core.bat').includes('/r:System.Xml.Linq.dll') && read('Repair-Existing.bat').includes('/r:System.Xml.Linq.dll'));
+console.log('PASS: precise Store policy, lease snapshots, ownership, recovery and event routing (static only)');
+
+assert(maintenance.indexOf('PolicyEngine.ApplyMaintenance(false)')<maintenance.indexOf('StoreEntry.Apply(false)'));
+assert(read('src/Service.cs').includes('if(RestoreResidentEngine())bootChecked=1;'));
+
+// Store security review: cached registry policy cannot stand in for a running engine.
+assert(common.includes('VerifyEngine(); // Never let the policy cache') && common.includes('ServiceControllerStatus.Running'));
+assert(common.includes('Policy snapshot exceeds limit') && common.includes('new UTF8Encoding(false,true).GetString(bytes)'));
+assert(common.includes('static string Frame(string value)') && common.includes('Frame(a.Name.ToString())+Frame(Attr(a))'));
+assert(pipe.includes('StoreEntry.Verify(true);'));
+assert(ui.includes('maintenanceKnown=false;maintenanceRemaining=0;'));
+assert(read('src/SelfTest.cs').includes('Policy comparison rejects ambiguous attribute concatenation'));
+console.log('PASS: Store security review wiring (static only)');

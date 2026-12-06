@@ -1,0 +1,85 @@
+name: Windows build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run portable regression tests
+        shell: pwsh
+        run: |
+          node tests/browser-helper.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/console-static.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/release-static.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile and run built-in self-tests
+        shell: cmd
+        run: call Build-All.bat
+      - name: Package release and SHA256
+        shell: cmd
+        run: '"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File Build-Release.ps1'
+      - name: Verify archive contents and checksum
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'dist/InstallGuard-v1.0.0-Windows-x64.zip'
+          $hash = (Get-Content -LiteralPath ($zip + '.sha256') -Raw).Trim().Split(' ')[0]
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $hash) { throw 'Checksum mismatch' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $zip).Path)
+          try {
+            # Independent exact allowlist: no extra files, alternate path aliases or duplicate entries.
+            $expected = @(
+              'Start.bat', 'Console-Text.ps1', 'Start-Protected.ps1', 'Uninstall.bat',
+              'Recover.bat', 'Check-Only.bat', 'Repair-Existing.bat', 'Run-InstallGuard.bat',
+              'Build-All.bat', 'build-core.bat', 'README-CN.txt', 'Start-InstallGuard.exe',
+              'src/Auth.cs', 'src/ChineseDialog.cs', 'src/ClientProgram.cs', 'src/Commands.cs',
+              'src/Common.cs', 'src/ExtensionInventory.cs', 'src/CrxFormat.cs', 'src/CrxPackage.cs', 'src/Launcher.cs',
+              'src/Maintenance.cs', 'src/MsiEntry.cs', 'src/MsiRelay.cs', 'src/MsiRoute.cs',
+              'src/OwnedPolicy.cs', 'src/PipeServer.cs', 'src/Policy.cs', 'src/Probe.cs',
+              'src/Program.cs', 'src/SelfTest.cs', 'src/Service.cs', 'src/Shared.cs',
+              'src/StartUi.cs', 'src/Totp.cs', 'src/UiLogic.cs', 'src/Unified.cs',
+              'src/UpdateCheck.cs', 'src/VersionInfo.cs', 'src/admin.manifest', 'src/msi-entry.manifest',
+              'assets/protected.ico', 'assets/maintenance.ico', 'assets/warning.ico', 'BrowserHelper/manifest.json',
+              'BrowserHelper/popup.html', 'BrowserHelper/popup.js', 'bin/IGUnified.exe', 'bin/IGMsiEntry.exe',
+              'bin/IGProbe.exe', 'bin/InstallGuard.exe', 'bin/InstallGuardClient.exe', 'bin/release-ready.txt'
+            )
+            $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($entry in $archive.Entries) {
+              $name = $entry.FullName.Replace('\','/')
+              if ($expected -cnotcontains $name -or -not $seen.Add($name)) { throw ('Unexpected or duplicate archive entry: ' + $name) }
+            }
+            foreach ($name in $expected) {
+              if (-not $seen.Contains($name)) { throw ('Missing archive entry: ' + $name) }
+            }
+          } finally { $archive.Dispose() }
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows-build-log
+          path: build-log.txt
+          if-no-files-found: ignore
+      - name: Upload Windows release package
+        if: success() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: InstallGuard-v1.0.0-Windows-x64
+          path: |
+            dist/InstallGuard-v1.0.0-Windows-x64.zip
+            dist/InstallGuard-v1.0.0-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

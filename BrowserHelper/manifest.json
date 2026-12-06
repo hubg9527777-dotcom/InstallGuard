@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "InstallGuard 安装授权助手",
+  "version": "1.0.0",
+  "description": "读取当前官方扩展商店链接并打开本机 InstallGuard 授权窗口。不上传数据。",
+  "action": {
+    "default_title": "InstallGuard 安装授权",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+I"
+      },
+      "description": "打开 InstallGuard 当前扩展授权"
+    }
+  },
+  "host_permissions": [
+    "https://chromewebstore.google.com/*",
+    "https://chrome.google.com/*",
+    "https://microsoftedge.microsoft.com/*"
+  ]
+}
